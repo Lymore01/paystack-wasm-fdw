@@ -1,0 +1,13 @@
+spec.md
+
+.env
+
+migration.sql
+
+node_modules/
+
+dist/
+
+*.wasm
+
+paystack-openapi/

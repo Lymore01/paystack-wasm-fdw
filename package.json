@@ -1,0 +1,29 @@
+{
+  "name": "paystack_fdw",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "build": "tsup",
+    "componentize": "pnpm jco componentize dist/index.js --wit ./wit --world-name paystack-wasm-fdw --backend quickjs --backend-qjs-stub-wasi --backend-qjs-disable-async -o paystack_settlements_fdw.wasm",
+    "build:wasm": "pnpm build && pnpm componentize"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.29.0",
+      "onFail": "download"
+    }
+  },
+  "packageManager": "pnpm@12.29.0",
+  "type": "module",
+  "devDependencies": {
+    "@bytecodealliance/componentize-js": "^0.25.0",
+    "@bytecodealliance/jco": "^1.43.0",
+    "tsup": "^9.0.0",
+    "typescript": "^7.0.2"
+  }
+}
