@@ -7,6 +7,17 @@ import {
 } from "../coerce.js";
 import type { ColumnKind, ColumnSpec } from "./types.js";
 
+/**
+ * True when the value is a plain decimal integer. Several Paystack list
+ * endpoints take a numeric ID for a filter (for example settlements'
+ * `subaccount`), while the matching SQL column stores an `ACCT_...` code.
+ * Pushdown must not forward codes to those parameters: Paystack would match
+ * nothing, so the filter is left to PostgreSQL's local recheck instead.
+ */
+export function numericId(value: string): boolean {
+  return /^\d+$/.test(value);
+}
+
 export function col(
   name: string,
   kind: ColumnKind,

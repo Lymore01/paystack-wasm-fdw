@@ -4,9 +4,15 @@ import { col, subaccountCode } from "./helpers.js";
 export const settlementTransactions = defineResource({
   name: "settlement_transactions",
   path: "settlement",
-  requiresSettlementId: true,
-  pathFor: (settlementId: string | undefined) =>
-    `settlement/${encodeURIComponent(settlementId ?? "")}/transactions`,
+  requiredQuals: [
+    {
+      field: "settlement_id",
+      contextKey: "settlementId",
+      message: "Querying 'settlement_transactions' requires a WHERE settlement_id = <id> predicate",
+    },
+  ],
+  pathFor: (ctx) =>
+    `settlement/${encodeURIComponent(ctx.settlementId ?? "")}/transactions`,
   // The settlement-transactions endpoint accepts `from`/`to` (mapped to the
   // transaction created_at) but no equality filters other than the path id.
   pushdown: {
