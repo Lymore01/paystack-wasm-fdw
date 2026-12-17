@@ -1,5 +1,5 @@
 import { defineResource } from "./types.js";
-import { col, subaccountCode } from "./helpers.js";
+import { col, numericId, subaccountCode } from "./helpers.js";
 
 export const settlements = defineResource({
   name: "settlements",
@@ -7,8 +7,11 @@ export const settlements = defineResource({
   pushdown: {
     equality: {
       status: "status",
-      subaccount: "subaccount",
-      subaccount_code: "subaccount",
+      // Paystack's `subaccount` filter takes a numeric subaccount ID, but both
+      // SQL columns store the `ACCT_...` code returned by the API. Only push
+      // numeric values; otherwise PostgreSQL filters the returned rows locally.
+      subaccount: { param: "subaccount", accepts: numericId },
+      subaccount_code: { param: "subaccount", accepts: numericId },
     },
     date: {
       field: "settlement_date",

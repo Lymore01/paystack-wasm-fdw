@@ -1,14 +1,15 @@
 import type { Context, Row } from "supabase:wrappers/types@0.1.0";
 import { guestError } from "./errors.js";
-import { apiGet } from "./http.js";
+import { apiGet, apiPost } from "./http.js";
 import { buildCell } from "./mapping.js";
 import {
   buildPushdownParams,
-  extractSettlementId,
+  extractEqualityValue,
 } from "./pushdown.js";
 import {
   getResource,
   resourceNames,
+  type ScanContextLike,
   type ResourceDefinition,
 } from "./resources/index.js";
 
@@ -17,7 +18,7 @@ const PER_PAGE_STRING = String(PER_PAGE);
 
 interface ScanState {
   definition: ResourceDefinition;
-  settlementId?: string;
+  context: ScanContextLike;
   baseParams: Record<string, string>;
   rows: Record<string, unknown>[];
   idx: number;
@@ -68,23 +69,27 @@ function fetchNextPage(): void {
     return;
   }
 
-  const usingCursor = state.nextCursor !== undefined;
-  const params: Record<string, string> = {
-    ...state.baseParams,
-    perPage: PER_PAGE_STRING,
-  };
+  const paginated = state.definition.pagination !== false;
+  const usingCursor = paginated && state.nextCursor !== undefined;
+  const params: Record<string, string> = { ...state.baseParams };
 
-  if (usingCursor) {
-    params.next = state.nextCursor as string;
-  } else {
-    params.page = String(state.page);
+  if (paginated) {
+    params.perPage = PER_PAGE_STRING;
+    if (usingCursor) {
+      params.next = state.nextCursor as string;
+    } else {
+      params.page = String(state.page);
+    }
   }
 
   const path = state.definition.pathFor
-    ? state.definition.pathFor(state.settlementId)
+    ? state.definition.pathFor(state.context)
     : state.definition.path;
 
-  const payload = apiGet(path, params);
+  const payload =
+    state.definition.scanMethod === "post"
+      ? apiPost(path, buildScanBody(state.definition, state.context, params))
+      : apiGet(path, params);
   const data = normalizeData(payload.data);
 
   state.rows = data;
@@ -92,6 +97,12 @@ function fetchNextPage(): void {
   state.lastPageSize = data.length;
 
   if (data.length === 0) {
+    state.done = true;
+    state.nextCursor = undefined;
+    return;
+  }
+
+  if (!paginated) {
     state.done = true;
     state.nextCursor = undefined;
     return;
@@ -130,6 +141,35 @@ function fetchNextPage(): void {
   }
 }
 
+function buildScanBody(
+  definition: ResourceDefinition,
+  context: ScanContextLike,
+  params: Record<string, string>,
+): Record<string, unknown> {
+  const mapping = definition.scanBody;
+  if (!mapping) {
+    return {};
+  }
+
+  const body: Record<string, unknown> = {};
+  for (const [source, target] of Object.entries(mapping.fields)) {
+    const value = params[source] ?? context[source as keyof typeof context];
+    if (value !== undefined) {
+      body[target] = value;
+    }
+  }
+
+  for (const field of mapping.required ?? []) {
+    const target = mapping.fields[field];
+    if (target === undefined || body[target] === undefined) {
+      throw guestError(
+        `Querying '${definition.name}' requires an equality predicate for '${field}'`,
+      );
+    }
+  }
+  return body;
+}
+
 export function beginScan(ctx: Context): void {
   const tableOptions = ctx.getOptions({ tag: "table" });
   const resourceName =
@@ -144,23 +184,39 @@ export function beginScan(ctx: Context): void {
     );
   }
 
-  const quals = ctx.getQuals();
+  if (definition.scanEnabled === false) {
+    throw guestError(`Resource '${definition.name}' does not support scans`);
+  }
 
-  let settlementId: string | undefined;
-  if (definition.requiresSettlementId) {
-    settlementId = extractSettlementId(quals);
-    if (!settlementId) {
-      throw guestError(
-        `Querying '${definition.name}' requires a WHERE settlement_id = <id> predicate`,
-      );
+  const quals = ctx.getQuals();
+  const baseParams = buildPushdownParams(quals, definition.pushdown);
+  const context: ScanContextLike = { lookupValues: baseParams };
+  for (const required of definition.requiredQuals ?? []) {
+    const value = extractEqualityValue(quals, required.field);
+    if (!value) {
+      throw guestError(required.message);
+    }
+    context[required.contextKey] = value;
+  }
+  for (const required of definition.requiredParams ?? []) {
+    if (!baseParams[required.param]) {
+      throw guestError(required.message);
+    }
+  }
+  if (definition.scanBody) {
+    for (const required of definition.scanBody.required ?? []) {
+      const param = definition.scanBody.fields[required];
+      if (!param || !baseParams[param]) {
+        throw guestError(
+          `Querying '${definition.name}' requires an equality predicate for '${required}'`,
+        );
+      }
     }
   }
 
-  const baseParams = buildPushdownParams(quals, definition.pushdown);
-
   scanState = {
     definition,
-    settlementId,
+    context,
     baseParams,
     rows: [],
     idx: 0,
@@ -192,9 +248,8 @@ export function iterScan(ctx: Context, row: Row): number | undefined {
   const item = state.rows[state.idx];
   state.idx += 1;
 
-  const context = { settlementId: state.settlementId };
   for (const column of ctx.getColumns()) {
-    row.push(buildCell(item, column, context, state.definition));
+    row.push(buildCell(item, column, state.context, state.definition));
   }
 
   return 0;

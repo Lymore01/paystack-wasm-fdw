@@ -87,11 +87,18 @@ export function buildPushdownParams(
 
     const cell = value.val;
 
-    const equalityParam = config.equality?.[field];
-    if (equalityParam !== undefined && operator === "=") {
+    const equality = config.equality?.[field];
+    if (equality !== undefined && operator === "=") {
+      const param = typeof equality === "string" ? equality : equality.param;
+      const accepts =
+        typeof equality === "string" ? undefined : equality.accepts;
       const rendered = cellToParam(cell);
-      if (rendered !== undefined) {
-        params[equalityParam] = rendered;
+      if (
+        rendered !== undefined &&
+        rendered !== "" &&
+        (accepts === undefined || accepts(rendered))
+      ) {
+        params[param] = rendered;
       }
       continue;
     }
@@ -137,14 +144,13 @@ export function buildPushdownParams(
   return params;
 }
 
-/**
- * Extract a settlement ID from `WHERE settlement_id = <id>` since the
- * settlement-transactions endpoint embeds it in the URL path.
- */
-export function extractSettlementId(quals: Qual[]): string | undefined {
+export function extractEqualityValue(
+  quals: Qual[],
+  field: string,
+): string | undefined {
   let result: string | undefined;
   for (const qual of quals) {
-    if (qual.useOr() || qual.field() !== "settlement_id" || qual.operator() !== "=") {
+    if (qual.useOr() || qual.field() !== field || qual.operator() !== "=") {
       continue;
     }
     const value = qual.value();

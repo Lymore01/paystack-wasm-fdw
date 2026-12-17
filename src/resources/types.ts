@@ -8,6 +8,32 @@ export type ColumnKind =
 
 export interface ScanContextLike {
   settlementId?: string;
+  transactionId?: string;
+  splitId?: string;
+  paymentRequestId?: string;
+  dedicatedAccountId?: string;
+  bin?: string;
+  lookupValues?: Record<string, string>;
+}
+
+export type PathContextKey =
+  | "settlementId"
+  | "transactionId"
+  | "splitId"
+  | "paymentRequestId"
+  | "dedicatedAccountId"
+  | "bin";
+
+export interface RequiredQual {
+  field: string;
+  contextKey: PathContextKey;
+  message: string;
+}
+
+export interface RequiredParam {
+  field: string;
+  param: string;
+  message: string;
 }
 
 export interface ColumnSpec {
@@ -36,9 +62,24 @@ export interface DatePushdown {
   toParam?: string;
 }
 
+export interface EqualityPushdown {
+  /** Paystack query parameter name. */
+  param: string;
+  /**
+   * Optional predicate applied to the rendered string value. When it returns
+   * false the filter is not sent to Paystack and PostgreSQL evaluates the
+   * original qual locally. Use this when the SQL column stores a different
+   * identifier shape than the API parameter expects (for example, a
+   * `subaccount_code` such as `ACCT_...` vs. a numeric subaccount ID).
+   */
+  accepts?: (value: string) => boolean;
+}
+
+export type EqualityPushdownSpec = string | EqualityPushdown;
+
 export interface PushdownConfig {
-  /** SQL column name -> Paystack query parameter name for equality filters. */
-  equality?: Record<string, string>;
+  /** SQL column name -> Paystack equality filter. */
+  equality?: Record<string, EqualityPushdownSpec>;
   date?: DatePushdown;
 }
 
@@ -64,8 +105,16 @@ export interface ResourceDefinition {
   columns: ColumnSpec[];
   columnMap: Record<string, ColumnSpec>;
   pushdown: PushdownConfig;
-  requiresSettlementId?: boolean;
-  pathFor?: (settlementId: string | undefined) => string;
+  requiredQuals?: RequiredQual[];
+  requiredParams?: RequiredParam[];
+  pathFor?: (ctx: ScanContextLike) => string;
+  scanMethod?: "get" | "post";
+  scanBody?: {
+    fields: Record<string, string>;
+    required?: string[];
+  };
+  pagination?: boolean;
+  scanEnabled?: boolean;
   write?: WriteConfig;
 }
 

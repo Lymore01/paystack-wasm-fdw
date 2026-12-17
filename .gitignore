@@ -1,5 +1,7 @@
 spec.md
 
+STUDY_GUIDE.md
+
 .env
 
 migration.sql
@@ -11,3 +13,5 @@ dist/
 *.wasm
 
 paystack-openapi/
+
+client.rest
