@@ -2,8 +2,9 @@
 
 A production-oriented WebAssembly foreign data wrapper (FDW) for PostgreSQL and
 [Supabase Wrappers](https://github.com/supabase/wrappers). It exposes Paystack
-settlement, transaction, customer, payment-plan, refund, dispute, transfer, and
-related resources as foreign tables that can be queried with ordinary SQL.
+settlement, transaction, customer, payment-plan, refund, dispute, transfer,
+balance, split, payment-request, bank, and related resources as foreign tables
+that can be queried with ordinary SQL.
 
 The guest is a synchronous QuickJS Wasm component built from TypeScript. It uses
 only pure ES2022 JavaScript and the `supabase:wrappers/*@0.1.0` WIT imports
@@ -19,7 +20,7 @@ and `resource 'settlement_transactions'`) and column names.
 
 | Foreign table | Paystack endpoint | Equality pushdown (`WHERE col = value`) | Date-range pushdown (`from` / `to`) | Write support |
 | --- | --- | --- | --- | --- |
-| `paystack.settlements` | `GET /settlement` | `status`, `subaccount` / `subaccount_code` | `settlement_date` | Read-only |
+| `paystack.settlements` | `GET /settlement` | `status`, `subaccount` / `subaccount_code` (numeric IDs only) | `settlement_date` | Read-only |
 | `paystack.settlement_transactions` | `GET /settlement/:id/transactions` | Path id from required `settlement_id = <id>` | `created_at` | Read-only |
 | `paystack.transactions` | `GET /transaction` | `status`, `customer_id`, `amount` | `created_at` | Read-only |
 | `paystack.customers` | `GET /customer` | - | `created_at` | Read-only |
@@ -30,9 +31,26 @@ and `resource 'settlement_transactions'`) and column names.
 | `paystack.disputes` | `GET /dispute` | `status`, `transaction_id` | `created_at` | Read-only |
 | `paystack.transfers` | `GET /transfer` | `recipient_id`, `status` | `created_at` | Read-only |
 | `paystack.transfer_recipients` | `GET /transferrecipient` | - | `created_at` | Read-only |
+| `paystack.balances` | `GET /balance` | - | - | Read-only |
+| `paystack.balance_ledger` | `GET /balance/ledger` | - | `created_at` | Read-only |
+| `paystack.transaction_totals` | `GET /transaction/totals` | - | - | Read-only |
+| `paystack.transaction_details` | `GET /transaction/:id` | Required `id = <id>` path filter | - | Read-only |
+| `paystack.splits` | `GET /split` | `name`, `active` | `created_at` | Read-only |
+| `paystack.payment_requests` | `GET /paymentrequest` | `customer_id`, `status`, `currency` | `created_at` | Read-only |
+| `paystack.dedicated_accounts` | `GET /dedicated_account` | `customer_id`, `active`, `currency`, `bank` | - | Read-only |
+| `paystack.banks` | `GET /bank` | `country`, `currency`, `type` and capability flags | - | Read-only |
+| `paystack.countries` | `GET /country` | - | - | Read-only |
+| `paystack.bank_resolutions` | `GET /bank/resolve` | Required `account_number` and `bank_code` | - | Read-only lookup |
+| `paystack.bank_validations` | `POST /bank/validate` | Required account and bank details in `WHERE` | - | Read-only lookup |
+| `paystack.card_bins` | `GET /decision/bin/:bin` | Required `bin = <first 6 digits>` path filter | - | Read-only lookup |
+| `paystack.split_details` | `GET /split/:id` | Required `id = <id>` path filter | - | Read-only |
+| `paystack.payment_request_details` | `GET /paymentrequest/:id` | Required `id = <id>` path filter | - | Read-only |
+| `paystack.dedicated_account_details` | `GET /dedicated_account/:id` | Required `id = <id>` path filter | - | Read-only |
 
 `DELETE` is not supported on any foreign table. Paystack does not expose a refund
 update endpoint, so `UPDATE paystack.refunds` returns a descriptive error.
+`bank_validations` sends one targeted POST lookup when selected; it is not a
+write operation and cannot be scanned without the required equality filters.
 
 ### Column reference
 
@@ -54,6 +72,21 @@ a compatibility alias for `attrs`.
 | `disputes` | `id bigint`, `refund_amount bigint`, `currency text`, `status text`, `resolution text`, `domain text`, `transaction_id bigint`, `transaction_reference text`, `category text`, `customer_id bigint`, `customer_email text`, `customer_code text`, `bin text`, `last4 text`, `due_at timestamp`, `resolved_at timestamp`, `evidence jsonb`, `attachments jsonb`, `note text`, `history jsonb`, `messages jsonb`, `created_at timestamp`, `updated_at timestamp` |
 | `transfers` | `id bigint`, `integration bigint`, `domain text`, `amount bigint`, `currency text`, `source text`, `source_details jsonb`, `reason text`, `status text`, `transfer_code text`, `reference text`, `recipient_id bigint`, `recipient_code text`, `recipient_name text`, `recipient_type text`, `recipient_details jsonb`, `failures jsonb`, `created_at timestamp`, `updated_at timestamp` |
 | `transfer_recipients` | `id bigint`, `integration bigint`, `domain text`, `type text`, `currency text`, `name text`, `description text`, `recipient_code text`, `active boolean`, `details jsonb`, `account_number text`, `account_name text`, `bank_code text`, `bank_name text`, `metadata jsonb`, `created_at timestamp`, `updated_at timestamp` |
+| `balances` | `currency text`, `balance bigint` |
+| `balance_ledger` | `integration bigint`, `domain text`, `balance bigint`, `currency text`, `difference bigint`, `reason text`, `reference text`, `created_at timestamp`, `updated_at timestamp` |
+| `transaction_totals` | `total_transactions bigint`, `unique_customers bigint`, `total_volume bigint`, `total_fees bigint`, `pending_transfers bigint`, `pending_transfers_amount bigint`, `successful_transactions bigint`, `successful_transactions_amount bigint`, `failed_transactions bigint`, `failed_transactions_amount bigint` |
+| `transaction_details` | `id bigint`, `domain text`, `status text`, `reference text`, `amount bigint`, `currency text`, `channel text`, `gateway_response text`, `message text`, `paid_at timestamp`, `created_at timestamp`, `fees bigint`, `requested_amount bigint`, `customer_id bigint`, `customer_email text`, `customer_code text`, `authorization_code text`, `bin text`, `last4 text`, `card_type text`, `bank text`, `brand text`, `exp_month text`, `exp_year text`, `plan_code text`, `subaccount_code text`, `order_id bigint`, `ip_address text`, `metadata jsonb`; requires `WHERE id = <id>` |
+| `splits` | `id bigint`, `name text`, `type text`, `currency text`, `split_code text`, `active boolean`, `bearer_type text`, `bearer_subaccount text`, `is_dynamic boolean`, `subaccounts jsonb`, `total_subaccounts bigint`, `created_at timestamp`, `updated_at timestamp` |
+| `payment_requests` | `id bigint`, `amount bigint`, `currency text`, `due_date timestamp`, `invoice_number text`, `description text`, `line_items jsonb`, `tax jsonb`, `request_code text`, `status text`, `paid boolean`, `paid_at timestamp`, `customer_id bigint`, `customer_email text`, `metadata jsonb`, `created_at timestamp`, `updated_at timestamp` |
+| `dedicated_accounts` | `id bigint`, `customer_id bigint`, `customer_email text`, `customer_code text`, `account_name text`, `account_number text`, `bank_name text`, `bank_id bigint`, `bank_slug text`, `bank_code text`, `active boolean`, `assigned boolean`, `currency text`, `assignment jsonb`, `created_at timestamp`, `updated_at timestamp` |
+| `banks` | `id bigint`, `name text`, `slug text`, `code text`, `longcode text`, `gateway text`, `pay_with_bank boolean`, `active boolean`, `is_deleted boolean`, `country text`, `currency text`, `type text`, `created_at timestamp`, `updated_at timestamp` |
+| `countries` | `id bigint`, `name text`, `iso_code text`, `default_currency_code text`, `integration_defaults jsonb`, `relationships jsonb` |
+| `bank_resolutions` | `account_number text`, `bank_code text`, `account_name text`; requires both `account_number` and `bank_code` equality filters |
+| `bank_validations` | `account_name text`, `account_number text`, `account_type text`, `bank_code text`, `country_code text`, optional `document_type text` and `document_number text`, `account_accepts_debits boolean`, `account_accepts_credits boolean`, `account_holder_match boolean`, `account_open_for_more_than_three_months boolean`, `account_open boolean`, `verified boolean`, `verification_message text` |
+| `card_bins` | `bin text`, `brand text`, `sub_brand text`, `country_code text`, `country_name text`, `card_type text`, `bank text`, `linked_bank_id bigint`; requires a six-digit `bin` equality filter |
+| `split_details` | Same columns as `splits`; requires `WHERE id = <id>` |
+| `payment_request_details` | Same columns as `payment_requests`; requires `WHERE id = <id>` |
+| `dedicated_account_details` | Same columns as `dedicated_accounts`; requires `WHERE id = <id>` |
 
 Nested Paystack objects are flattened into useful columns where appropriate
 (for example `customer.id` -> `customer_id`, `recipient.recipient_code` ->
@@ -90,6 +123,21 @@ src/
     disputes.ts
     transfers.ts
     transferRecipients.ts
+    balances.ts
+    balanceLedger.ts
+    transactionTotals.ts
+    transactionDetails.ts
+    splits.ts
+    paymentRequests.ts
+    dedicatedAccounts.ts
+    banks.ts
+    countries.ts
+    bankResolutions.ts
+    bankValidations.ts
+    cardBins.ts
+    splitDetails.ts
+    paymentRequestDetails.ts
+    dedicatedAccountDetails.ts
 ```
 
 Key behaviors:
@@ -97,9 +145,15 @@ Key behaviors:
 - **Pagination**: requests use `perPage=50`. Offset pagination (`meta.pageCount`)
   is used when present; cursor pagination (`meta.next`) is followed automatically
   for endpoints that return it (for example customers and transactions).
+  Single-object lookups and fixed reference datasets do not receive pagination
+  parameters.
 - **Pushdown**: equality predicates supported by a Paystack list endpoint are
   sent as query parameters. Date ranges are converted to ISO-8601 strings with
   the host `time` interface and sent as `from`/`to`.
+- **Targeted lookups**: transaction details, bank resolution, bank validation,
+  and card BIN lookups require the relevant equality predicates. Bank validation
+  sends a single `POST /bank/validate` lookup using the required fields in the
+  query; it does not initiate a payment or modify a Paystack resource.
 - **Correctness of date pushdown**: `>` and `>=` both map to an inclusive
   `from`; `<` and `<=` both map to an inclusive `to`. The pushed range is
   therefore always a superset of the SQL predicate. PostgreSQL rechecks the
@@ -151,8 +205,7 @@ Compute the SHA-256 checksum used by the foreign server option:
 For this build the checksum is:
 
 ```text
-cbc921a31b84a91ce8f2ab53339fa402c0627a6973a9d9e91c90453a6fe845d8
-
+ba585cf4bd96b294dcabba010f6eeef609153c79bc1fff21bdb9f5c5b84f0c3d
 ```
 
 If you rebuild the Wasm file, update `fdw_package_checksum` and the `?v=` query
@@ -169,7 +222,7 @@ The complete runnable setup is in [`sql/schema.sql`](sql/schema.sql). It:
 1. Creates the `wrappers` extension and `wasm_wrapper` foreign data wrapper.
 2. Creates `paystack_server` with the Wasm package URL, name, version, and
    checksum.
-3. Creates the `paystack` schema and all eleven foreign tables.
+3. Creates the `paystack` schema and all 26 foreign tables.
 
 ### Credential option A: Supabase Vault (recommended)
 
@@ -197,12 +250,10 @@ For local development or a PostgreSQL instance without Vault, comment out
 create server paystack_server
   foreign data wrapper wasm_wrapper
   options (
-    fdw_package_url 'http://host.docker.internal:8000/paystack_settlements_fdw.wasm?v=cbc921a31b84a91ce8f2ab53339fa402c0627a6973a9d9e91c90453a6fe845d8
-',
+    fdw_package_url 'http://host.docker.internal:8000/paystack_settlements_fdw.wasm?v=ba585cf4bd96b294dcabba010f6eeef609153c79bc1fff21bdb9f5c5b84f0c3d',
     fdw_package_name 'lymore01:paystack-wasm-fdw',
     fdw_package_version '0.1.0',
-    fdw_package_checksum 'cbc921a31b84a91ce8f2ab53339fa402c0627a6973a9d9e91c90453a6fe845d8
-',
+    fdw_package_checksum 'ba585cf4bd96b294dcabba010f6eeef609153c79bc1fff21bdb9f5c5b84f0c3d',
     api_url 'https://api.paystack.co',
     api_key 'sk_test_your_paystack_secret_key'
   );
@@ -267,8 +318,7 @@ manager, and use a key with only the permissions your integration needs.
    ```
 
    For the original `migration.sql` workflow, `paystack_server` uses
-   `fdw_package_url 'http://host.docker.internal:8000/paystack_settlements_fdw.wasm?v=cbc921a31b84a91ce8f2ab53339fa402c0627a6973a9d9e91c90453a6fe845d8
-'`,
+   `fdw_package_url 'http://host.docker.internal:8000/paystack_settlements_fdw.wasm?v=ba585cf4bd96b294dcabba010f6eeef609153c79bc1fff21bdb9f5c5b84f0c3d'`,
    so keep the HTTP server running whenever PostgreSQL needs to fetch/caches the
    Wasm package.
 
@@ -285,14 +335,16 @@ select
   effective_amount / 100.0 as net_settled_kes,
   settlement_date
 from paystack.settlements
-where subaccount = 'none'
+where subaccount  IS NULL
   and status = 'success'
   and settlement_date >= '2026-12-01T00:00:00Z'
 order by settlement_date desc;
 ```
 
-Pushdown sent to Paystack: `status=success`, `subaccount=none`, and
-`from=<ISO timestamp>` derived from `settlement_date >= ...`.
+Pushdown sent to Paystack: `status=success` and `from=<ISO timestamp>` derived
+from `settlement_date >= ...`. `subaccount` / `subaccount_code` are only pushed
+when the value is a numeric subaccount ID; non-numeric values such as `'none'`
+or `ACCT_...` codes are not sent and are filtered locally by PostgreSQL.
 
 ### Settlement transactions for one payout
 
@@ -354,7 +406,7 @@ where customer_id = 84312
 select id, transaction, amount, status, created_at
 from paystack.refunds
 where transaction = 1641
-  and currency = 'NGN';
+  and currency = 'KES';
 
 select id, status, transaction_id, transaction_reference, due_at, created_at
 from paystack.disputes
@@ -371,6 +423,83 @@ select id, recipient_code, name, account_number, bank_name, active
 from paystack.transfer_recipients
 where created_at >= '2026-01-01T00:00:00Z';
 ```
+
+### Balances, splits, payment requests, and reference data
+
+```sql
+select currency, balance
+from paystack.balances;
+
+select currency, balance, difference, reason, reference, created_at
+from paystack.balance_ledger
+where created_at >= '2026-01-01T00:00:00Z';
+
+select total_transactions, total_volume, total_fees, successful_transactions
+from paystack.transaction_totals;
+
+select id, name, split_code, active, subaccounts
+from paystack.splits
+where active = true;
+
+select request_code, customer_email, amount, currency, status, due_date, paid
+from paystack.payment_requests
+where status = 'pending'
+  and created_at >= '2026-01-01T00:00:00Z';
+
+select id, name, split_code, active, subaccounts
+from paystack.split_details
+where id = 2703655;
+
+select request_code, customer_email, amount, status, due_date, paid
+from paystack.payment_request_details
+where id = 12345;
+
+select id, customer_email, account_number, bank_name, currency, active
+from paystack.dedicated_account_details
+where id = 8723;
+
+select name, code, country, currency, active
+from paystack.banks
+where country = 'Kenya';
+
+select customer_id, account_name, account_number, bank_name, currency, active
+from paystack.dedicated_accounts
+where customer_id = 84312;
+
+select name, iso_code, default_currency_code
+from paystack.countries;
+```
+
+### Targeted transaction and account lookups
+
+```sql
+select id, reference, amount, status, customer_email
+from paystack.transaction_details
+where id = 5991760;
+
+select account_number, account_name
+from paystack.bank_resolutions
+where account_number = '0022728151'
+  and bank_code = '063';
+
+select verified, account_holder_match, verification_message
+from paystack.bank_validations
+where account_name = 'Example Customer'
+  and account_number = '0022728151'
+  and account_type = 'personal'
+  and bank_code = '063'
+  and country_code = 'NG';
+
+select bin, brand, card_type, bank, country_code
+from paystack.card_bins
+where bin = '539983';
+```
+
+`bank_resolutions` requires both account number and bank code. `bank_validations`
+requires account name, account number, account type, bank code, and country code;
+document fields are optional. `card_bins` requires the first six card digits.
+Do not store or log full card numbers; the BIN lookup needs only the first six
+digits.
 
 ## Cross-table reconciliation examples
 
@@ -446,7 +575,7 @@ insert into paystack.subaccounts (
   metadata
 ) values (
   'Oasis',
-  '058',
+  'MPESA',
   '0123456047',
   30,
   'IT services',
@@ -482,7 +611,7 @@ insert into paystack.plans (
   'Monthly retainer',
   500000,
   'monthly',
-  'NGN',
+  'KES',
   true,
   true,
   'Monthly support plan',
@@ -516,7 +645,7 @@ insert into paystack.refunds (
 ) values (
   1641,
   500000,
-  'NGN',
+  'KES',
   'Duplicate charge',
   'Refund approved'
 );
@@ -532,9 +661,8 @@ to leave them out of the request body.
 - `DELETE` raises `host: 'guest': DELETE is not supported for '...'`.
 - `UPDATE paystack.refunds` raises a message explaining that no Paystack refund
   update endpoint exists.
-- Modifying read-only resources (`settlements`, `settlement_transactions`,
-  `transactions`, `customers`, `subscriptions`, `disputes`, `transfers`,
-  `transfer_recipients`) raises a read-only error.
+- Modifying read-only resources raises a read-only error. `bank_validations`
+  uses a POST only for its targeted `SELECT` lookup and is not writable.
 - Updating with only unwritable columns (for example only `attrs`) raises an
   error rather than sending an empty request.
 
@@ -546,6 +674,10 @@ to leave them out of the request body.
   remote result set.
 - **One settlement per scan**: `settlement_transactions` scans a single
   settlement batch because its Paystack endpoint takes one id in the path.
+- **Targeted endpoints**: `transaction_details` and `card_bins` require the
+  path identifier in the SQL predicate. `bank_resolutions` requires both
+  account-number and bank-code predicates. `bank_validations` is a POST-backed
+  read lookup and requires all mandatory body inputs in its `WHERE` clause.
 - **Pagination**: page size is fixed at 50 in this version. Offset and cursor
   metadata are handled automatically.
 - **Type mapping**: Paystack integers map to PostgreSQL `bigint` (`i64`),

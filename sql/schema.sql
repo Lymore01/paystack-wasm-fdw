@@ -28,11 +28,10 @@ create server paystack_server
   options (
     -- Serve paystack_settlements_fdw.wasm from an HTTP(S) endpoint reachable by
     -- PostgreSQL. Replace with your release URL or local dev server URL.
-    fdw_package_url 'http://host.docker.internal:8000/paystack_settlements_fdw.wasm?v=cbc921a31b84a91ce8f2ab53339fa402c0627a6973a9d9e91c90453a6fe845d8
-',
+    fdw_package_url 'http://host.docker.internal:8000/paystack_settlements_fdw.wasm?v=ba585cf4bd96b294dcabba010f6eeef609153c79bc1fff21bdb9f5c5b84f0c3d',
     fdw_package_name 'lymore01:paystack-wasm-fdw',
     fdw_package_version '0.1.0',
-    fdw_package_checksum 'cbc921a31b84a91ce8f2ab53339fa402c0627a6973a9d9e91c90453a6fe845d8',
+    fdw_package_checksum 'ba585cf4bd96b294dcabba010f6eeef609153c79bc1fff21bdb9f5c5b84f0c3d',
     api_url 'https://api.paystack.co',
     -- Option A (recommended): Supabase Vault secret UUID.
     -- api_key_id 'REPLACE_WITH_VAULT_SECRET_ID'
@@ -401,5 +400,387 @@ create foreign table paystack.transfer_recipients (
 server paystack_server
 options (
   resource 'transfer_recipients',
+  rowid_column 'id'
+);
+
+-- ---------------------------------------------------------------------------
+-- Balances (`GET /balance`) - read-only
+-- ---------------------------------------------------------------------------
+create foreign table paystack.balances (
+  currency text,
+  balance bigint,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'balances',
+  rowid_column 'currency'
+);
+
+-- ---------------------------------------------------------------------------
+-- Balance ledger (`GET /balance/ledger`) - read-only
+-- ---------------------------------------------------------------------------
+create foreign table paystack.balance_ledger (
+  integration bigint,
+  domain text,
+  balance bigint,
+  currency text,
+  difference bigint,
+  reason text,
+  reference text,
+  created_at timestamp,
+  updated_at timestamp,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'balance_ledger',
+  rowid_column 'reference'
+);
+
+-- ---------------------------------------------------------------------------
+-- Transaction totals (`GET /transaction/totals`) - read-only
+-- ---------------------------------------------------------------------------
+create foreign table paystack.transaction_totals (
+  total_transactions bigint,
+  unique_customers bigint,
+  total_volume bigint,
+  total_fees bigint,
+  pending_transfers bigint,
+  pending_transfers_amount bigint,
+  successful_transactions bigint,
+  successful_transactions_amount bigint,
+  failed_transactions bigint,
+  failed_transactions_amount bigint,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'transaction_totals',
+  rowid_column 'total_transactions'
+);
+
+-- ---------------------------------------------------------------------------
+-- Transaction details (`GET /transaction/:id`) - read-only
+-- Requires `WHERE id = <id>`.
+-- ---------------------------------------------------------------------------
+create foreign table paystack.transaction_details (
+  id bigint,
+  domain text,
+  status text,
+  reference text,
+  amount bigint,
+  currency text,
+  channel text,
+  gateway_response text,
+  message text,
+  paid_at timestamp,
+  created_at timestamp,
+  fees bigint,
+  requested_amount bigint,
+  customer_id bigint,
+  customer_email text,
+  customer_code text,
+  authorization_code text,
+  bin text,
+  last4 text,
+  card_type text,
+  bank text,
+  brand text,
+  exp_month text,
+  exp_year text,
+  plan_code text,
+  subaccount_code text,
+  order_id bigint,
+  ip_address text,
+  metadata jsonb,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'transaction_details',
+  rowid_column 'id'
+);
+
+-- ---------------------------------------------------------------------------
+-- Transaction splits (`GET /split`) - read-only
+-- ---------------------------------------------------------------------------
+create foreign table paystack.splits (
+  id bigint,
+  name text,
+  type text,
+  currency text,
+  integration bigint,
+  domain text,
+  split_code text,
+  active boolean,
+  bearer_type text,
+  bearer_subaccount text,
+  is_dynamic boolean,
+  subaccounts jsonb,
+  total_subaccounts bigint,
+  created_at timestamp,
+  updated_at timestamp,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'splits',
+  rowid_column 'id'
+);
+
+-- ---------------------------------------------------------------------------
+-- Payment requests / invoices (`GET /paymentrequest`) - read-only
+-- ---------------------------------------------------------------------------
+create foreign table paystack.payment_requests (
+  id bigint,
+  domain text,
+  amount bigint,
+  currency text,
+  due_date timestamp,
+  has_invoice boolean,
+  invoice_number text,
+  description text,
+  line_items jsonb,
+  tax jsonb,
+  request_code text,
+  status text,
+  paid boolean,
+  paid_at timestamp,
+  customer_id bigint,
+  customer_email text,
+  metadata jsonb,
+  created_at timestamp,
+  updated_at timestamp,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'payment_requests',
+  rowid_column 'id'
+);
+
+-- ---------------------------------------------------------------------------
+-- Dedicated accounts (`GET /dedicated_account`) - read-only
+-- ---------------------------------------------------------------------------
+create foreign table paystack.dedicated_accounts (
+  id bigint,
+  customer_id bigint,
+  customer_email text,
+  customer_code text,
+  account_name text,
+  account_number text,
+  bank_name text,
+  bank_id bigint,
+  bank_slug text,
+  bank_code text,
+  active boolean,
+  assigned boolean,
+  currency text,
+  assignment jsonb,
+  created_at timestamp,
+  updated_at timestamp,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'dedicated_accounts',
+  rowid_column 'id'
+);
+
+-- ---------------------------------------------------------------------------
+-- Banks (`GET /bank`) - read-only
+-- ---------------------------------------------------------------------------
+create foreign table paystack.banks (
+  id bigint,
+  name text,
+  slug text,
+  code text,
+  longcode text,
+  gateway text,
+  pay_with_bank boolean,
+  active boolean,
+  is_deleted boolean,
+  country text,
+  currency text,
+  type text,
+  created_at timestamp,
+  updated_at timestamp,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'banks',
+  rowid_column 'id'
+);
+
+-- ---------------------------------------------------------------------------
+-- Countries (`GET /country`) - read-only
+-- ---------------------------------------------------------------------------
+create foreign table paystack.countries (
+  id bigint,
+  name text,
+  iso_code text,
+  default_currency_code text,
+  integration_defaults jsonb,
+  relationships jsonb,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'countries',
+  rowid_column 'id'
+);
+
+-- ---------------------------------------------------------------------------
+-- Bank resolutions (`GET /bank/resolve`)
+-- Requires equality predicates on both account_number and bank_code.
+-- ---------------------------------------------------------------------------
+create foreign table paystack.bank_resolutions (
+  account_number text,
+  bank_code text,
+  account_name text,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'bank_resolutions',
+  rowid_column 'account_number'
+);
+
+-- ---------------------------------------------------------------------------
+-- Bank validations (`POST /bank/validate`)
+-- A targeted lookup; requires equality predicates on all required inputs.
+-- ---------------------------------------------------------------------------
+create foreign table paystack.bank_validations (
+  account_name text,
+  account_number text,
+  account_type text,
+  bank_code text,
+  country_code text,
+  document_type text,
+  document_number text,
+  account_accepts_debits boolean,
+  account_accepts_credits boolean,
+  account_holder_match boolean,
+  account_open_for_more_than_three_months boolean,
+  account_open boolean,
+  verified boolean,
+  verification_message text,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'bank_validations',
+  rowid_column 'account_number'
+);
+
+-- ---------------------------------------------------------------------------
+-- Card BIN lookups (`GET /decision/bin/:bin`) - read-only
+-- Requires `WHERE bin = <first 6 digits>`.
+-- ---------------------------------------------------------------------------
+create foreign table paystack.card_bins (
+  bin text,
+  brand text,
+  sub_brand text,
+  country_code text,
+  country_name text,
+  card_type text,
+  bank text,
+  linked_bank_id bigint,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'card_bins',
+  rowid_column 'bin'
+);
+
+-- ---------------------------------------------------------------------------
+-- Split details (`GET /split/:id`) - read-only
+-- Requires `WHERE id = <id>`.
+-- ---------------------------------------------------------------------------
+create foreign table paystack.split_details (
+  id bigint,
+  name text,
+  type text,
+  currency text,
+  integration bigint,
+  domain text,
+  split_code text,
+  active boolean,
+  bearer_type text,
+  bearer_subaccount text,
+  is_dynamic boolean,
+  subaccounts jsonb,
+  total_subaccounts bigint,
+  created_at timestamp,
+  updated_at timestamp,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'split_details',
+  rowid_column 'id'
+);
+
+-- ---------------------------------------------------------------------------
+-- Payment request details (`GET /paymentrequest/:id`) - read-only
+-- Requires `WHERE id = <id>`.
+-- ---------------------------------------------------------------------------
+create foreign table paystack.payment_request_details (
+  id bigint,
+  domain text,
+  amount bigint,
+  currency text,
+  due_date timestamp,
+  has_invoice boolean,
+  invoice_number text,
+  description text,
+  line_items jsonb,
+  tax jsonb,
+  request_code text,
+  status text,
+  paid boolean,
+  paid_at timestamp,
+  customer_id bigint,
+  customer_email text,
+  metadata jsonb,
+  created_at timestamp,
+  updated_at timestamp,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'payment_request_details',
+  rowid_column 'id'
+);
+
+-- ---------------------------------------------------------------------------
+-- Dedicated account details (`GET /dedicated_account/:id`) - read-only
+-- Requires `WHERE id = <id>`.
+-- ---------------------------------------------------------------------------
+create foreign table paystack.dedicated_account_details (
+  id bigint,
+  customer_id bigint,
+  customer_email text,
+  customer_code text,
+  account_name text,
+  account_number text,
+  bank_name text,
+  bank_id bigint,
+  bank_slug text,
+  bank_code text,
+  active boolean,
+  assigned boolean,
+  currency text,
+  assignment jsonb,
+  created_at timestamp,
+  updated_at timestamp,
+  attrs jsonb
+)
+server paystack_server
+options (
+  resource 'dedicated_account_details',
   rowid_column 'id'
 );
