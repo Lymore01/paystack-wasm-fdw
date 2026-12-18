@@ -4,21 +4,33 @@ on:
   push:
     tags:
       - "v*"
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (for example v0.1.0)"
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event.inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
           fetch-depth: 0
 
       - name: Set up pnpm
@@ -65,25 +77,31 @@ jobs:
           SHA256: ${{ steps.checksum.outputs.sha256 }}
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           cat > release-notes.md <<EOF
           Wasm FDW package for PostgreSQL / Supabase Wrappers.
 
           \`\`\`sql
-          fdw_package_url 'https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/paystack_settlements_fdw.wasm',
+          fdw_package_url 'https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/paystack_settlements_fdw.wasm',
           fdw_package_name 'lymore01:paystack-wasm-fdw',
           fdw_package_version '${version}',
           fdw_package_checksum '${SHA256}'
           \`\`\`
           EOF
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            echo "Release ${GITHUB_REF_NAME} already exists; skipping asset upload."
-          else
-            gh release create "${GITHUB_REF_NAME}" \
+          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release create "${RELEASE_TAG}" \
               paystack_settlements_fdw.wasm \
               paystack_settlements_fdw.wasm.sha256 \
-              --title "${GITHUB_REF_NAME}" \
+              --title "${RELEASE_TAG}" \
               --notes-file release-notes.md
+          elif gh release view "${RELEASE_TAG}" --json assets --jq '.assets[].name' \
+            | grep -qx 'paystack_settlements_fdw.wasm'; then
+            echo "Release ${RELEASE_TAG} already has paystack_settlements_fdw.wasm; using the published asset."
+          else
+            echo "Release ${RELEASE_TAG} exists without a Wasm asset; uploading the built artifact."
+            gh release upload "${RELEASE_TAG}" \
+              paystack_settlements_fdw.wasm \
+              paystack_settlements_fdw.wasm.sha256
           fi
 
       - name: Resolve published checksum
@@ -93,7 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-asset
-          gh release download "${GITHUB_REF_NAME}" \
+          gh release download "${RELEASE_TAG}" \
             --pattern paystack_settlements_fdw.wasm \
             --dir release-asset \
             --clobber
@@ -105,10 +123,10 @@ jobs:
           SHA256: ${{ steps.published.outputs.sha256 }}
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           git fetch origin main
           git checkout -B main origin/main
-          node scripts/update-release-schema.mjs "${GITHUB_REF_NAME}" "${version}" "${SHA256}"
+          node scripts/update-release-schema.mjs "${RELEASE_TAG}" "${version}" "${SHA256}"
           if git diff --quiet -- sql/schema.sql; then
             echo "sql/schema.sql is already up to date."
             exit 0
@@ -116,5 +134,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add sql/schema.sql
-          git commit -m "chore: point schema at ${GITHUB_REF_NAME}"
+          git commit -m "chore: point schema at ${RELEASE_TAG}"
           git push origin main

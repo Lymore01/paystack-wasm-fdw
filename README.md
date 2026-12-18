@@ -422,26 +422,33 @@ alter server paystack_server options (
 ## Releasing a new version (maintainers)
 
 The [`.github/workflows/release.yml`](.github/workflows/release.yml) workflow
-runs on `v*` tag pushes. It installs dependencies, type-checks, builds and
-componentizes the Wasm guest, computes the SHA-256 of the built artifact, and
-creates a GitHub release containing `paystack_settlements_fdw.wasm` and
-`paystack_settlements_fdw.wasm.sha256`. It then updates `fdw_package_url`,
-`fdw_package_version`, and `fdw_package_checksum` in `sql/schema.sql` on `main`
-and commits the change as `github-actions[bot]`. The workflow needs
-`contents: write`; if `main` is protected, update those three values manually
-from the release notes instead.
+runs on `v*` tag pushes, on published GitHub releases, and manually from the
+Actions tab (`Release Wasm FDW` -> `Run workflow` with a tag such as `v0.1.0`).
+It installs dependencies, type-checks, builds and componentizes the Wasm guest,
+computes the SHA-256 of the built artifact, and creates a GitHub release
+containing `paystack_settlements_fdw.wasm` and
+`paystack_settlements_fdw.wasm.sha256` (or uploads those assets to an existing
+release that only has GitHub's auto-generated source archives). It then updates
+`fdw_package_url`, `fdw_package_version`, and `fdw_package_checksum` in
+`sql/schema.sql` on `main` and commits the change as `github-actions[bot]`. The
+workflow needs `contents: write`; if `main` is protected, update those three
+values manually from the release notes instead.
 
 To cut a release:
 
 1. Bump the package version in `wit/world.wit` (for example `@0.1.1`) when the
    interface or artifact version changes, and commit.
-2. Tag and push:
+2. Tag and push (or create the tag through a published GitHub release):
 
    ```powershell
    git tag v0.1.1
    git push origin v0.1.1
    ```
 
+   Note: creating a release with the GitHub web UI creates the tag but does not
+   emit a tag `push` event; the workflow's `release: published` trigger handles
+   that path. If neither trigger ran, start `Release Wasm FDW` manually from
+   the Actions tab with the release tag as input.
 3. Watch the workflow and verify the new release has the `.wasm` asset and that
    the follow-up `sql/schema.sql` commit updated `main`.
 
