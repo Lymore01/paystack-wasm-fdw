@@ -597,7 +597,7 @@ where id = 8723;
 
 select name, code, country, currency, active
 from paystack.banks
-where country = 'Kenya';
+where country = 'Kenya' LIMIT 5;
 
 select customer_id, account_name, account_number, bank_name, currency, active
 from paystack.dedicated_accounts
