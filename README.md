@@ -448,7 +448,10 @@ To cut a release:
    Note: creating a release with the GitHub web UI creates the tag but does not
    emit a tag `push` event; the workflow's `release: published` trigger handles
    that path. If neither trigger ran, start `Release Wasm FDW` manually from
-   the Actions tab with the release tag as input.
+   the Actions tab on the `main` branch with the release tag as input. Manual
+   runs check out the selected branch's latest commit, while tag/release runs
+   build the tagged commit, so the tag must include the current build config
+   (`pnpm-workspace.yaml`).
 3. Watch the workflow and verify the new release has the `.wasm` asset and that
    the follow-up `sql/schema.sql` commit updated `main`.
 
