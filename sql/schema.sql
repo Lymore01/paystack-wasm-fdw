@@ -33,7 +33,7 @@ create server paystack_server
     fdw_package_url 'https://github.com/Lymore01/paystack-wasm-fdw/releases/download/v0.1.0/paystack_settlements_fdw.wasm',
     fdw_package_name 'lymore01:paystack-wasm-fdw',
     fdw_package_version '0.1.0',
-    fdw_package_checksum '0183bc0d3f693cb7770e933b11459827b319ec335cf6f7026de8010facf393e4',
+    fdw_package_checksum '2eb52e010ac71cd55af9f8719248eb7090c2af3df22c5d28ecfbf209922966ee',
     api_url 'https://api.paystack.co',
     -- Option A (recommended): Supabase Vault secret UUID.
     -- api_key_id 'REPLACE_WITH_VAULT_SECRET_ID'
