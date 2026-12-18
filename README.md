@@ -172,11 +172,178 @@ Key behaviors:
 - PostgreSQL with the Supabase Wrappers extension and Wasm FDW support
   (`wasm_fdw_handler` / `wasm_fdw_validator`). The `supabase/postgres` Docker
   images include the extension; for Supabase projects, enable `wrappers`.
-- A Paystack secret key (`sk_test_...` or `sk_live_...`).
+- A Paystack secret key (`sk_test_...` or `sk_live_...`) or a restricted key
+  (`rk_live_...` for live data; see
+  [Using a restricted key for live data](#using-a-restricted-key-for-live-data)).
+- For the quick start below: Docker and `psql`.
 - For building from source: Node.js and `pnpm` (the project pins
   `pnpm@12.29.0`), with the dependencies in `package.json` installed.
 
-## Build and verify
+## Quick start: use the published Wasm release
+
+New users do not need to clone this repository or build the Wasm component.
+The complete setup is in [`sql/schema.sql`](sql/schema.sql). It:
+
+1. Creates the `wrappers` extension and `wasm_wrapper` foreign data wrapper.
+2. Creates `paystack_server` pointing at the tagged Wasm asset published in
+   [GitHub Releases](https://github.com/Lymore01/paystack-wasm-fdw/releases)
+   (`fdw_package_url`), together with `fdw_package_name`,
+   `fdw_package_version`, and `fdw_package_checksum`.
+3. Creates the `paystack` schema and all 26 foreign tables.
+
+The repository is public, so PostgreSQL can download the release asset without
+credentials. The Wrappers host caches a downloaded package by URL, package name,
+version, and PostgreSQL user OID, and reuses a cached file without re-checking
+its checksum. Each release therefore gets its own tag URL and version; updating
+is done by pointing at the new release rather than by clearing a cache.
+
+The URL, version, and checksum in `sql/schema.sql` are the authoritative values
+for the current release. The checksum pins the exact `.wasm` asset attached to
+that release.
+
+### 1. Download the schema
+
+```powershell
+curl.exe -fsSL https://raw.githubusercontent.com/Lymore01/paystack-wasm-fdw/main/sql/schema.sql -o schema.sql
+```
+
+Or copy [`sql/schema.sql`](sql/schema.sql) directly from the repository.
+
+### 2. Set your Paystack API key
+
+Edit `schema.sql` and replace `REPLACE_WITH_YOUR_PAYSTACK_SECRET_KEY` in the
+`paystack_server` options. You can use a secret key (`sk_test_...` or
+`sk_live_...`) or a restricted key such as `rk_live_...` (see
+[Using a restricted key for live data](#using-a-restricted-key-for-live-data)).
+For Supabase Vault, comment out `api_key` and use `api_key_id` instead (see
+[Credential option A](#credential-option-a-supabase-vault-recommended)).
+Do not commit real API keys.
+
+### 3. Start PostgreSQL with Wrappers
+
+```powershell
+docker run --name paystack-pg --rm `
+  -e POSTGRES_PASSWORD=postgres `
+  -p 54322:5432 `
+  supabase/postgres:17.4.1.016
+```
+
+### 4. Apply the schema
+
+```powershell
+psql postgres://postgres:postgres@localhost:54322/postgres -f .\schema.sql
+```
+
+### 5. Smoke test
+
+```sql
+select id, status, currency, total_amount, settlement_date
+from paystack.settlements
+where status = 'success'
+limit 5;
+```
+
+### Updating to a newer release
+
+When a new version is published, update all three package options together:
+
+```sql
+alter server paystack_server options (
+  set fdw_package_url 'https://github.com/Lymore01/paystack-wasm-fdw/releases/download/vX.Y.Z/paystack_settlements_fdw.wasm',
+  set fdw_package_version 'X.Y.Z',
+  set fdw_package_checksum '<sha256 of the vX.Y.Z release asset>'
+);
+```
+
+Changing `fdw_package_url` and `fdw_package_version` creates a new host cache
+entry. Do not update only `fdw_package_checksum`: an already-cached component
+is reused without re-verifying the checksum. The current values are always in
+[`sql/schema.sql`](sql/schema.sql).
+
+### Credential option A: Supabase Vault (recommended)
+
+Store the Paystack secret key or restricted key in Vault and reference its UUID
+with `api_key_id`:
+
+```sql
+create extension if not exists supabase_vault with schema vault;
+
+select vault.create_secret(
+  'sk_live_your_paystack_secret_key',
+  'paystack_api_key',
+  'Paystack API key for the Wasm FDW'
+) as api_key_id;
+```
+
+A restricted key (`rk_live_...`) can be stored the same way. Then comment out
+`api_key` and set `api_key_id 'the-returned-uuid'` in the `paystack_server`
+options. The guest calls `getVaultSecret(api_key_id)` during `init()`.
+
+### Credential option B: direct `api_key` (local / plain PostgreSQL)
+
+For local development or a PostgreSQL instance without Vault, use `api_key`
+directly as in `sql/schema.sql`:
+
+```sql
+api_key 'sk_test_your_paystack_secret_key'
+-- or a restricted key for read-only live queries:
+-- api_key 'rk_live_your_restricted_key'
+```
+
+Do not commit real API keys. In production, prefer Vault or another secret
+manager, and use a key with only the permissions your integration needs.
+
+### Using a restricted key for live data
+
+Developers can query live Paystack data with a Paystack **restricted key**
+(`rk_live_...`) instead of the live secret key. A restricted key can only call
+the endpoints covered by the scopes you grant, so a read-only key cannot move
+money or modify Paystack resources. Use a test key (`rk_test_...`) for test
+data, but note that Paystack does not process settlements in test mode; use
+`rk_live_...` to query live settlements.
+
+Create one in the Paystack Dashboard under **API Configuration -> Restricted
+API keys -> Create restricted key** while in live mode. Select **Read** for each
+resource you query; for example:
+
+- `transactions:read` — transactions, transaction totals, and transaction details
+- `settlements:read` — settlements and settlement transactions
+- `customers:read` — customers
+- `subaccounts:read` — subaccounts
+- `plans:read` — plans
+- `disputes_refunds:read` — disputes and refunds
+- `transfers:read` — transfers and transfer recipients
+- `balance:read` — balances and balance ledger
+- `payment_requests:read` — payment requests
+
+`Write` includes `Read`; add a write scope only if you use the FDW's write
+paths: `subaccounts:write`, `plans:write`, or `disputes_refunds:write` for
+refund inserts. Paystack's
+[Scopes reference](https://paystack.com/docs/v2/api/authentication#scopes)
+lists the complete set; if a table returns `403`, add the scope named in the
+error message (subscriptions and some lookup endpoints may need additional
+scopes).
+
+Use the restricted key anywhere the FDW accepts Paystack credentials:
+
+```sql
+-- Direct option
+api_key 'rk_live_your_restricted_key'
+```
+
+or store `rk_live_...` in Supabase Vault and reference the returned UUID with
+`api_key_id`. The FDW sends the key as `Authorization: Bearer ...`; no other
+configuration changes are needed. A `403` response with "This restricted key
+is not permitted to perform this action" means the key is missing a scope;
+`401 Invalid key` means it is invalid, revoked, or expired.
+
+Restricted keys are still secrets: never commit them, use an expiration date
+and Paystack's IP allowlist where practical, and revoke them when no longer
+needed.
+
+## Building from source (contributors)
+
+### Build and verify
 
 ```powershell
 pnpm.cmd install
@@ -196,131 +363,91 @@ jco componentize dist/index.js --wit ./wit --world-name paystack-wasm-fdw ^
   -o paystack_settlements_fdw.wasm
 ```
 
-Compute the SHA-256 checksum used by the foreign server option:
+`jco componentize` output is not byte-reproducible across runs, so the
+checksum in `sql/schema.sql` must come from the exact `.wasm` artifact attached
+to the GitHub release. To hash a local build:
 
 ```powershell
 (Get-FileHash .\paystack_settlements_fdw.wasm -Algorithm SHA256).Hash.ToLower()
 ```
 
-For this build the checksum is:
+### Test a local build
 
-```text
-ba585cf4bd96b294dcabba010f6eeef609153c79bc1fff21bdb9f5c5b84f0c3d
+Serve the project directory over HTTP so the PostgreSQL container can download
+`paystack_settlements_fdw.wasm` through `host.docker.internal`:
+
+```powershell
+# In a second PowerShell window, from the repository root
+python -m http.server 8000
+# or: pnpm.cmd dlx http-server . -p 8000
 ```
 
-If you rebuild the Wasm file, update `fdw_package_checksum` and the `?v=` query
-string in `fdw_package_url` in `sql/schema.sql` (or with `ALTER SERVER`) to the
-new checksum. The Wrappers host caches downloaded packages by URL, package name,
-version, and PostgreSQL user OID, and does not revalidate a cached file against
-the checksum; changing the URL (for example via `?v=<sha256>`) or bumping
-`fdw_package_version` prevents stale cached builds from being reused.
+Start PostgreSQL with a host-gateway alias:
 
-## Installing in PostgreSQL / Supabase
+```powershell
+docker run --name paystack-pg --rm `
+  -e POSTGRES_PASSWORD=postgres `
+  -p 54322:5432 `
+  --add-host=host.docker.internal:host-gateway `
+  supabase/postgres:17.4.1.016
+```
 
-The complete runnable setup is in [`sql/schema.sql`](sql/schema.sql). It:
-
-1. Creates the `wrappers` extension and `wasm_wrapper` foreign data wrapper.
-2. Creates `paystack_server` with the Wasm package URL, name, version, and
-   checksum.
-3. Creates the `paystack` schema and all 26 foreign tables.
-
-### Credential option A: Supabase Vault (recommended)
-
-Store the Paystack secret in Vault and reference its UUID with `api_key_id`:
+In `sql/schema.sql`, replace the `fdw_package_url`, `fdw_package_version`, and
+`fdw_package_checksum` options with your local artifact:
 
 ```sql
-create extension if not exists supabase_vault with schema vault;
-
-select vault.create_secret(
-  'sk_live_your_paystack_secret_key',
-  'paystack_api_key',
-  'Paystack API key for the Wasm FDW'
-) as api_key_id;
+fdw_package_url 'http://host.docker.internal:8000/paystack_settlements_fdw.wasm',
+fdw_package_version '0.1.0-local',
+fdw_package_checksum '<local sha256>'
 ```
 
-Then configure the server with `api_key_id 'the-returned-uuid'`. The guest calls
-`getVaultSecret(api_key_id)` during `init()`.
+Then apply it and run the smoke test:
 
-### Credential option B: direct `api_key` (local / plain PostgreSQL)
+```powershell
+psql postgres://postgres:postgres@localhost:54322/postgres -f .\schema.sql
+```
 
-For local development or a PostgreSQL instance without Vault, comment out
-`api_key_id` and set `api_key` directly:
+If you already applied the schema and rebuilt the Wasm file, update the server
+in place. Change the URL or version as well as the checksum so the host cache
+is not reused:
 
 ```sql
-create server paystack_server
-  foreign data wrapper wasm_wrapper
-  options (
-    fdw_package_url 'http://host.docker.internal:8000/paystack_settlements_fdw.wasm?v=ba585cf4bd96b294dcabba010f6eeef609153c79bc1fff21bdb9f5c5b84f0c3d',
-    fdw_package_name 'lymore01:paystack-wasm-fdw',
-    fdw_package_version '0.1.0',
-    fdw_package_checksum 'ba585cf4bd96b294dcabba010f6eeef609153c79bc1fff21bdb9f5c5b84f0c3d',
-    api_url 'https://api.paystack.co',
-    api_key 'sk_test_your_paystack_secret_key'
-  );
+alter server paystack_server options (
+  set fdw_package_url 'http://host.docker.internal:8000/paystack_settlements_fdw.wasm?v=<new-sha256>',
+  set fdw_package_version '0.1.0-local-<n>',
+  set fdw_package_checksum '<new-sha256>'
+);
 ```
 
-Do not commit real API keys. In production, prefer Vault or another secret
-manager, and use a key with only the permissions your integration needs.
+## Releasing a new version (maintainers)
 
-### Local development: Windows PowerShell + Docker PostgreSQL
+The [`.github/workflows/release.yml`](.github/workflows/release.yml) workflow
+runs on `v*` tag pushes. It installs dependencies, type-checks, builds and
+componentizes the Wasm guest, computes the SHA-256 of the built artifact, and
+creates a GitHub release containing `paystack_settlements_fdw.wasm` and
+`paystack_settlements_fdw.wasm.sha256`. It then updates `fdw_package_url`,
+`fdw_package_version`, and `fdw_package_checksum` in `sql/schema.sql` on `main`
+and commits the change as `github-actions[bot]`. The workflow needs
+`contents: write`; if `main` is protected, update those three values manually
+from the release notes instead.
 
-1. Build the Wasm file and compute its checksum from the project directory:
+To cut a release:
 
-   ```powershell
-   pnpm.cmd build
-   pnpm.cmd componentize
-   (Get-FileHash .\paystack_settlements_fdw.wasm -Algorithm SHA256).Hash.ToLower()
-   ```
-
-2. Serve the project directory over HTTP so the PostgreSQL container can download
-   `paystack_settlements_fdw.wasm` through `host.docker.internal`:
-
-   ```powershell
-   # In a second PowerShell window, from the repository root
-   python -m http.server 8000
-   # or: pnpm.cmd dlx http-server . -p 8000
-   ```
-
-3. Start a PostgreSQL container with the Wrappers-enabled Supabase image:
+1. Bump the package version in `wit/world.wit` (for example `@0.1.1`) when the
+   interface or artifact version changes, and commit.
+2. Tag and push:
 
    ```powershell
-   docker run --name paystack-pg --rm `
-     -e POSTGRES_PASSWORD=postgres `
-     -p 54322:5432 `
-     --add-host=host.docker.internal:host-gateway `
-     supabase/postgres:17.4.1.016
+   git tag v0.1.1
+   git push origin v0.1.1
    ```
 
-4. Edit `sql/schema.sql` if needed (replace the checksum, Vault UUID, or use the
-   direct `api_key` option), then apply it:
+3. Watch the workflow and verify the new release has the `.wasm` asset and that
+   the follow-up `sql/schema.sql` commit updated `main`.
 
-   ```powershell
-   psql postgres://postgres:postgres@localhost:54322/postgres -f .\sql\schema.sql
-   ```
-
-   If you applied an older schema and only rebuilt the Wasm file, update both
-   the URL cache key and the checksum in place:
-
-   ```sql
-   alter server paystack_server options (
-     set fdw_package_url 'http://host.docker.internal:8000/paystack_settlements_fdw.wasm?v=NEW_SHA256_HERE',
-     set fdw_package_checksum 'NEW_SHA256_HERE'
-   );
-   ```
-
-5. Smoke test:
-
-   ```sql
-   select id, status, currency, total_amount, settlement_date
-   from paystack.settlements
-   where status = 'success'
-   limit 5;
-   ```
-
-   For the original `migration.sql` workflow, `paystack_server` uses
-   `fdw_package_url 'http://host.docker.internal:8000/paystack_settlements_fdw.wasm?v=ba585cf4bd96b294dcabba010f6eeef609153c79bc1fff21bdb9f5c5b84f0c3d'`,
-   so keep the HTTP server running whenever PostgreSQL needs to fetch/caches the
-   Wasm package.
+Never replace an asset on an existing release: use a new tag, and keep
+`fdw_package_version` in step with it. `fdw_package_url` must remain publicly
+reachable without authentication for the Wrappers host to download it.
 
 ## Query examples
 
@@ -697,4 +824,4 @@ to leave them out of the request body.
   surface as guest errors without silently returning partial data.
 - **Security**: treat the Wasm file as executable code, serve it only from a
   trusted HTTPS (or local development) endpoint, pin the checksum, and store
-  Paystack secret keys in Vault or another secret manager.
+  Paystack secret and restricted keys in Vault or another secret manager.

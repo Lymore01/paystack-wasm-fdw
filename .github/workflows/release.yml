@@ -1,0 +1,120 @@
+name: Release Wasm FDW
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.29.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check
+        run: pnpm exec tsc --noEmit
+
+      - name: Build
+        run: pnpm build
+
+      - name: Componentize
+        run: pnpm componentize
+
+      - name: Compute checksum
+        id: checksum
+        run: |
+          set -euo pipefail
+          sha256="$(sha256sum paystack_settlements_fdw.wasm | awk '{print $1}')"
+          echo "sha256=${sha256}" >> "$GITHUB_OUTPUT"
+          sha256sum paystack_settlements_fdw.wasm > paystack_settlements_fdw.wasm.sha256
+          {
+            echo "### Release checksum"
+            echo ""
+            echo '```text'
+            echo "${sha256}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA256: ${{ steps.checksum.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          cat > release-notes.md <<EOF
+          Wasm FDW package for PostgreSQL / Supabase Wrappers.
+
+          \`\`\`sql
+          fdw_package_url 'https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/paystack_settlements_fdw.wasm',
+          fdw_package_name 'lymore01:paystack-wasm-fdw',
+          fdw_package_version '${version}',
+          fdw_package_checksum '${SHA256}'
+          \`\`\`
+          EOF
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} already exists; skipping asset upload."
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              paystack_settlements_fdw.wasm \
+              paystack_settlements_fdw.wasm.sha256 \
+              --title "${GITHUB_REF_NAME}" \
+              --notes-file release-notes.md
+          fi
+
+      - name: Resolve published checksum
+        id: published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-asset
+          gh release download "${GITHUB_REF_NAME}" \
+            --pattern paystack_settlements_fdw.wasm \
+            --dir release-asset \
+            --clobber
+          sha256="$(sha256sum release-asset/paystack_settlements_fdw.wasm | awk '{print $1}')"
+          echo "sha256=${sha256}" >> "$GITHUB_OUTPUT"
+
+      - name: Update sql/schema.sql on main
+        env:
+          SHA256: ${{ steps.published.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          git fetch origin main
+          git checkout -B main origin/main
+          node scripts/update-release-schema.mjs "${GITHUB_REF_NAME}" "${version}" "${SHA256}"
+          if git diff --quiet -- sql/schema.sql; then
+            echo "sql/schema.sql is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sql/schema.sql
+          git commit -m "chore: point schema at ${GITHUB_REF_NAME}"
+          git push origin main

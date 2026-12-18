@@ -2,8 +2,9 @@
 -- Version: 0.1.0
 --
 -- Run this script against a PostgreSQL database where the Wrappers extension is
--- installed (for example the Supabase `supabase/postgres` Docker image). Replace
--- the package URL/checksum and API credentials before relying on it in production.
+-- installed (for example the Supabase `supabase/postgres` Docker image). The
+-- Wasm package is downloaded from the public GitHub release pinned below; only
+-- the Paystack API credential needs to be set before use.
 
 create schema if not exists extensions;
 
@@ -26,12 +27,13 @@ create foreign data wrapper wasm_wrapper
 create server paystack_server
   foreign data wrapper wasm_wrapper
   options (
-    -- Serve paystack_settlements_fdw.wasm from an HTTP(S) endpoint reachable by
-    -- PostgreSQL. Replace with your release URL or local dev server URL.
-    fdw_package_url 'http://host.docker.internal:8000/paystack_settlements_fdw.wasm?v=ba585cf4bd96b294dcabba010f6eeef609153c79bc1fff21bdb9f5c5b84f0c3d',
+    -- Tagged Wasm asset from
+    -- https://github.com/Lymore01/paystack-wasm-fdw/releases.
+    -- For local development, see README "Building from source (contributors)".
+    fdw_package_url 'https://github.com/Lymore01/paystack-wasm-fdw/releases/download/v0.1.0/paystack_settlements_fdw.wasm',
     fdw_package_name 'lymore01:paystack-wasm-fdw',
     fdw_package_version '0.1.0',
-    fdw_package_checksum 'ba585cf4bd96b294dcabba010f6eeef609153c79bc1fff21bdb9f5c5b84f0c3d',
+    fdw_package_checksum '0183bc0d3f693cb7770e933b11459827b319ec335cf6f7026de8010facf393e4',
     api_url 'https://api.paystack.co',
     -- Option A (recommended): Supabase Vault secret UUID.
     -- api_key_id 'REPLACE_WITH_VAULT_SECRET_ID'
